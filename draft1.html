@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>스마트 클래스 링커 (Smart Class Linker)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .clean-zone {
+      cursor: pointer;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .clean-zone:hover {
+      filter: brightness(0.95);
+    }
+    .pulse-border {
+      animation: pulseBorder 2s infinite;
+    }
+    @keyframes pulseBorder {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.45); }
+      50% { box-shadow: 0 0 0 10px rgba(234, 88, 12, 0); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 상단 통합 컨트롤 헤더 -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- 브랜드 로고 -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center font-black text-xl shadow-inner">
+          SCL
+        </div>
+        <div>
+          <h1 class="font-bold text-lg tracking-tight leading-none">스마트 클래스 링커</h1>
+          <p class="text-xs text-slate-400 mt-1">Smart Class Linker · 실시간 교실 통합 보드</p>
+        </div>
+      </div>
+
+      <!-- 학급 선택기 (1-1 ~ 3-2) -->
+      <div class="flex items-center gap-1.5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+        <span class="text-xs font-semibold text-slate-400 px-2">학급</span>
+        <div id="classSelector" class="flex gap-1"></div>
+      </div>
+
+      <!-- 화면 모드 전환 탭 -->
+      <div class="flex bg-slate-800 p-1 rounded-xl border border-slate-700">
+        <button id="btnStudentView" onclick="switchView('student')"
+          class="px-4 py-1.5 rounded-lg text-sm font-bold transition bg-indigo-600 text-white shadow">
+          🖥️ 학생용 디스플레이
+        </button>
+        <button id="btnTeacherView" onclick="switchView('teacher')"
+          class="px-4 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white">
+          👩‍🏫 교사용 제어 대시보드
+        </button>
+      </div>
+    </div>
+
+    <!-- 종소리 시간표 시뮬레이션 바 -->
+    <div class="bg-slate-800/90 border-t border-slate-700/80 px-4 py-2">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">
+            ⏱️ 시간표 시뮬레이션
+          </span>
+          <span id="clockDisplay" class="font-mono text-slate-300 font-semibold"></span>
+        </div>
+        <div id="simButtons" class="flex flex-wrap gap-1"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 콘텐츠 컨테이너 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+
+    <!-- 에너지 절전 경고 배너 (이동 수업 중 공실 + 전력 ON 일 때 표시) -->
+    <div id="energyAlertBanner" class="hidden mb-6 bg-amber-50 border-2 border-amber-500 rounded-2xl p-4 shadow-md pulse-border flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center text-2xl shrink-0">
+          ⚡
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-xs font-extrabold bg-amber-600 text-white rounded-md">LD2410 공실 감지</span>
+            <h3 class="font-extrabold text-amber-950 text-base">이동 수업 중 교실 에너지 낭비 경고!</h3>
+          </div>
+          <p id="energyAlertDesc" class="text-sm text-amber-900 mt-0.5">
+            현재 이동 수업 시간이며 교실 내 재실 인원이 0명입니다. 전등 및 냉난방기가 켜져 있습니다.
+          </p>
+        </div>
+      </div>
+      <button onclick="executePowerSave()"
+        class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl shadow transition text-sm shrink-0">
+        🔌 원클릭 절전 모드 실행 (전원 OFF)
+      </button>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- 1. 학생용 디스플레이 뷰 (교실 앞 라즈베리파이 화면) -->
+    <!-- ===================================================================== -->
+    <section id="studentView" class="space-y-6">
+      <!-- 상단 핵심 요약 카드 2개 (현재 교시 / 다음 교시 이동 장소) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- 현재 교시 카드 -->
+        <div class="lg:col-span-5 bg-white rounded-2xl p-6 shadow-sm border border-slate-200 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <span id="currentPeriodBadge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-indigo-100 text-indigo-700">
+                현재 교시
+              </span>
+              <span id="currentTimeRange" class="text-sm font-mono font-semibold text-slate-500">09:00 ~ 09:45</span>
+            </div>
+            <div class="mt-4 flex items-baseline gap-3">
+              <h2 id="currentSubject" class="text-4xl font-black text-slate-900 tracking-tight">국어</h2>
+              <span id="currentEvalBadge" class="hidden px-2.5 py-1 rounded-lg text-xs font-extrabold"></span>
+            </div>
+            <p id="currentLocationText" class="mt-2 text-base font-semibold text-slate-600 flex items-center gap-1.5">
+              📍 장소: <span class="text-slate-900 font-bold">1-1 교실</span>
+            </p>
+          </div>
+
+          <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-400">종료까지 남은 시간</span>
+            <span id="remainingTimeText" class="text-xl font-black text-indigo-600 font-mono">25분 남음</span>
+          </div>
+        </div>
+
+        <!-- 다음 교시 이동 장소 대형 강조 카드 -->
+        <div id="nextMoveCard" class="lg:col-span-7 rounded-2xl p-6 shadow-sm border-2 transition-all flex flex-col justify-between bg-slate-900 text-white border-slate-800">
+          <div>
+            <div class="flex items-center justify-between">
+              <span id="nextPeriodLabel" class="px-3 py-1 rounded-full text-xs font-extrabold bg-white/15 text-white">
+                다음 교시 안내
+              </span>
+              <span id="moveAlertTag" class="hidden px-3 py-1 rounded-full text-xs font-black bg-orange-500 text-white animate-bounce">
+                🚨 교실 이동 수업!
+              </span>
+            </div>
+
+            <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <div>
+                <p class="text-xs text-slate-300 font-semibold">다음 과목</p>
+                <div class="flex items-center gap-2 mt-1">
+                  <h3 id="nextSubject" class="text-3xl font-black tracking-tight">과학</h3>
+                  <span id="nextEvalBadge" class="hidden px-2.5 py-0.5 rounded text-xs font-extrabold"></span>
+                </div>
+              </div>
+              <div class="bg-white/10 rounded-xl p-4 border border-white/15">
+                <p class="text-xs text-orange-300 font-bold">이동해야 할 장소</p>
+                <p id="nextLocation" class="text-2xl sm:text-3xl font-black text-amber-300 mt-1 tracking-tight">
+                  과학실
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-5 pt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-300">
+            <span id="nextPrepHint">쉬는 시간에 미리 교과서와 준비물을 챙겨 이동하세요.</span>
+            <span id="nextTimeRange" class="font-mono">09:55 ~ 10:40</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하단 2단 그리드: 오늘의 전체 시간표 + 인터랙티브 청소 도안 & 센서 상태 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- 좌측: 오늘의 전체 시간표 -->
+        <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h3 class="font-extrabold text-lg text-slate-900">
+                📅 <span id="studentClassTitle">1학년 1반</span> 오늘의 시간표
+              </h3>
+              <p class="text-xs text-slate-500">교시별 과목, 이동 장소 및 형성·총괄평가 일정</p>
+            </div>
+            <span class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">
+              실시간 동기화됨
+            </span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-50 text-slate-500 text-xs uppercase border-b border-slate-200">
+                  <th class="py-3 px-4 font-bold">교시</th>
+                  <th class="py-3 px-4 font-bold">시간</th>
+                  <th class="py-3 px-4 font-bold">과목</th>
+                  <th class="py-3 px-4 font-bold">수업 장소</th>
+                  <th class="py-3 px-4 font-bold">평가 일정</th>
+                </tr>
+              </thead>
+              <tbody id="studentTimetableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 우측: 교실 청소 구역 도안 + 에너지 센서 모니터링 -->
+        <div class="lg:col-span-5 space-y-6">
+          <!-- 청소 도안 위젯 -->
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+            <div class="flex items-center justify-between mb-2">
+              <div>
+                <h3 class="font-extrabold text-lg text-slate-900">🧹 교실 청소 현황 도안</h3>
+                <p class="text-xs text-slate-500">청소가 끝난 구역을 터치하면 초록색으로 색칠됩니다</p>
+              </div>
+              <span id="cleanProgressText" class="text-lg font-black text-emerald-600">0%</span>
+            </div>
+
+            <!-- 진행률 바 -->
+            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mb-4">
+              <div id="cleanProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+
+            <!-- SVG 교실 평면도 -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200">
+              <svg id="classroomSvg" viewBox="0 0 400 280" class="w-full h-auto select-none">
+                <rect x="8" y="8" width="384" height="264" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+
+                <g class="clean-zone" onclick="toggleCleanZone('chalkboard')">
+                  <rect id="zone-chalkboard" x="60" y="18" width="280" height="38" rx="6" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="200" y="42" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">칠판 앞 · 교탁 구역</text>
+                </g>
+
+                <g class="clean-zone" onclick="toggleCleanZone('row1')">
+                  <rect id="zone-row1" x="30" y="72" width="100" height="125" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="80" y="130" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">1분단</text>
+                  <text x="80" y="148" text-anchor="middle" font-size="10" fill="#475569">창가 줄</text>
+                </g>
+
+                <g class="clean-zone" onclick="toggleCleanZone('row2')">
+                  <rect id="zone-row2" x="150" y="72" width="100" height="125" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="200" y="130" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">2분단</text>
+                  <text x="200" y="148" text-anchor="middle" font-size="10" fill="#475569">가운데 줄</text>
+                </g>
+
+                <g class="clean-zone" onclick="toggleCleanZone('row3')">
+                  <rect id="zone-row3" x="270" y="72" width="100" height="125" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="320" y="130" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">3분단</text>
+                  <text x="320" y="148" text-anchor="middle" font-size="10" fill="#475569">복도 줄</text>
+                </g>
+
+                <g class="clean-zone" onclick="toggleCleanZone('lockers')">
+                  <rect id="zone-lockers" x="30" y="212" width="220" height="44" rx="6" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="140" y="239" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">뒤편 게시판 · 사물함</text>
+                </g>
+
+                <g class="clean-zone" onclick="toggleCleanZone('recycle')">
+                  <rect id="zone-recycle" x="265" y="212" width="105" height="44" rx="6" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+                  <text x="317" y="239" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">분리수거함</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- LD2410 센서 및 에너지 상태 요약 -->
+          <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="font-extrabold text-base text-slate-900">📡 LD2410 레이더 & 에너지 상태</h3>
+              <span id="sensorBadge" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-700">
+                재실 감지됨
+              </span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-xs">
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <span class="font-semibold text-slate-600">💡 교실 전등</span>
+                <span id="lightStatusText" class="font-extrabold text-amber-600">켜짐 (ON)</span>
+              </div>
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <span class="font-semibold text-slate-600">❄️ 냉난방기</span>
+                <span id="hvacStatusText" class="font-extrabold text-sky-600">가동 중 (ON)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 2. 교사용 제어 대시보드 뷰 (권한 분리 적용) -->
+    <!-- ===================================================================== -->
+    <section id="teacherView" class="hidden space-y-6">
+      <!-- 교사 계정 로그인 / 권한 선택 바 -->
+      <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl font-bold border border-indigo-100">
+            🔐
+          </div>
+          <div>
+            <label for="teacherAccountSelect" class="block text-xs font-bold text-slate-500">
+              접속 교사 계정 선택 (권한 테스트)
+            </label>
+            <select id="teacherAccountSelect" onchange="onTeacherChange()"
+              class="mt-1 block w-72 sm:w-80 rounded-xl border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-900 border focus:border-indigo-500 focus:ring-indigo-500">
+            </select>
+          </div>
+        </div>
+
+        <!-- 현재 선택된 계정의 권한 배지 -->
+        <div id="permissionInfoBox" class="px-4 py-2.5 rounded-xl text-sm font-semibold border"></div>
+      </div>
+
+      <!-- 교사용 시간표 수정 테이블 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-extrabold text-lg text-slate-900">
+              ✏️ <span id="teacherClassTitle">1학년 1반</span> 시간표 및 이동 장소·평가 관리
+            </h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              담임교사는 담당 반의 모든 교시를, 교과목 교사는 본인이 맡은 과목의 교시만 수정할 수 있습니다.
+            </p>
+          </div>
+          <div id="homeroomControls" class="flex items-center gap-2">
+            <button onclick="resetCleanZones()"
+              class="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition">
+              🧹 청소 도안 전체 초기화
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <th class="py-3 px-4 font-bold">교시</th>
+                <th class="py-3 px-4 font-bold">시간</th>
+                <th class="py-3 px-4 font-bold">과목 선택</th>
+                <th class="py-3 px-4 font-bold">이동 장소 선택</th>
+                <th class="py-3 px-4 font-bold">형성 / 총괄평가</th>
+                <th class="py-3 px-4 font-bold">수정 권한 상태</th>
+              </tr>
+            </thead>
+            <tbody id="teacherTimetableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 하드웨어 센서 & 전원 시뮬레이션 패널 (라즈베리파이 연동 테스트) -->
+      <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+        <h3 class="font-extrabold text-base text-slate-900 mb-1">🛠️ 라즈베리파이 LD2410 센서 & 전원 시뮬레이터</h3>
+        <p class="text-xs text-slate-500 mb-4">
+          이동 수업 교시로 시뮬레이션 시간을 맞춘 뒤 아래 센서 상태를 '공실'로 바꾸면 상단에 에너지 절전 경고 배너가 작동합니다.
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+            <div>
+              <p class="text-xs font-bold text-slate-500">LD2410 레이더 센서</p>
+              <p id="simSensorLabel" class="text-sm font-extrabold text-emerald-700 mt-0.5">재실 (학생 있음)</p>
+            </div>
+            <button onclick="toggleSensorPresence()"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 transition">
+              상태 전환
+            </button>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+            <div>
+              <p class="text-xs font-bold text-slate-500">교실 전등 릴레이</p>
+              <p id="simLightLabel" class="text-sm font-extrabold text-amber-600 mt-0.5">켜짐 (ON)</p>
+            </div>
+            <button onclick="toggleDevice('light')"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 transition">
+              ON / OFF
+            </button>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+            <div>
+              <p class="text-xs font-bold text-slate-500">냉난방기 제어</p>
+              <p id="simHvacLabel" class="text-sm font-extrabold text-sky-600 mt-0.5">가동 중 (ON)</p>
+            </div>
+            <button onclick="toggleDevice('hvac')"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 transition">
+              ON / OFF
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. 학교 기본 데이터 설정 (추후 실제 교사명/고정시간표로 쉽게 교체 가능)
+    // =========================================================================
+    const CLASSES = [
+      { id: '1-1', name: '1학년 1반', homeRoom: '1-1 교실' },
+      { id: '1-2', name: '1학년 2반', homeRoom: '1-2 교실' },
+      { id: '2-1', name: '2학년 1반', homeRoom: '2-1 교실' },
+      { id: '2-2', name: '2학년 2반', homeRoom: '2-2 교실' },
+      { id: '3-1', name: '3학년 1반', homeRoom: '3-1 교실' },
+      { id: '3-2', name: '3학년 2반', homeRoom: '3-2 교실' },
+    ];
+
+    const ROOMS = [
+      '1-1 교실', '1-2 교실', '2-1 교실', '2-2 교실', '3-1 교실', '3-2 교실',
+      '진로활동실', '도서관', '무용실', '과학실', '연극연습실',
+      '상상제작소', '미술실', '음악실', '메이커실', '피아노실',
+      '강당', '운동장', '#교외장소'
+    ];
+
+    const SUBJECT_CONFIG = [
+      { name: '국어', count: 3 },
+      { name: '영어', count: 2 },
+      { name: '수학', count: 2 },
+      { name: '사회', count: 1 },
+      { name: '역사 / 도덕', count: 1 },
+      { name: '과학', count: 1 },
+      { name: '정보 / 기술ㆍ가정', count: 1 },
+      { name: '음악', count: 1 },
+      { name: '미술', count: 1 },
+      { name: '체육', count: 2 },
+      { name: '창스', count: 2 },
+      { name: '성악', count: 1 },
+      { name: '무용', count: 1 },
+      { name: '창진', count: 2 },
+      { name: '진로', count: 1 },
+      { name: '연극', count: 1 },
+      { name: '뮤지컬', count: 1 },
+      { name: '악기', count: 2 },
+    ];
+
+    const SUBJECTS = SUBJECT_CONFIG.map(s => s.name);
+
+    const TEACHER_ACCOUNTS = [];
+    CLASSES.forEach(cls => {
+      TEACHER_ACCOUNTS.push({
+        id: `homeroom-${cls.id}`,
+        name: `${cls.name} 담임교사 (전체 권한)`,
+        role: 'homeroom',
+        classId: cls.id,
+        subject: null
+      });
+    });
+
+    const LABELS = ['A', 'B', 'C'];
+    SUBJECT_CONFIG.forEach(item => {
+      for (let i = 0; i < item.count; i++) {
+        const suffix = item.count > 1 ? ` ${LABELS[i]}선생님` : ' 선생님';
+        TEACHER_ACCOUNTS.push({
+          id: `subj-${item.name}-${i}`,
+          name: `${item.name}${suffix} (${item.name} 전용)`,
+          role: 'subject',
+          classId: null,
+          subject: item.name
+        });
+      }
+    });
+
+    const PERIOD_TIMES = [
+      { period: 1, start: '09:00', end: '09:45' },
+      { period: 2, start: '09:55', end: '10:40' },
+      { period: 3, start: '10:50', end: '11:35' },
+      { period: 4, start: '11:45', end: '12:30' },
+      { period: 5, start: '13:30', end: '14:15' },
+      { period: 6, start: '14:25', end: '15:10' },
+    ];
+
+    // =========================================================================
+    // 2. 애플리케이션 상태
+    // =========================================================================
+    const state = {
+      currentView: 'student',
+      selectedClassId: '1-1',
+      selectedTeacherId: 'homeroom-1-1',
+      simPeriodIndex: 0,
+      sensorPresent: true,
+      lightOn: true,
+      hvacOn: true,
+      classData: {}
+    };
+
+    function initClassData() {
+      const sampleSchedules = {
+        '1-1': [
+          { subject: '국어', room: '1-1 교실', evalType: '없음' },
+          { subject: '과학', room: '과학실', evalType: '형성평가' },
+          { subject: '수학', room: '1-1 교실', evalType: '없음' },
+          { subject: '체육', room: '강당', evalType: '없음' },
+          { subject: '영어', room: '1-1 교실', evalType: '총괄평가' },
+          { subject: '정보 / 기술ㆍ가정', room: '메이커실', evalType: '없음' },
+        ],
+        '1-2': [
+          { subject: '수학', room: '1-2 교실', evalType: '형성평가' },
+          { subject: '영어', room: '1-2 교실', evalType: '없음' },
+          { subject: '음악', room: '음악실', evalType: '없음' },
+          { subject: '국어', room: '1-2 교실', evalType: '없음' },
+          { subject: '무용', room: '무용실', evalType: '총괄평가' },
+          { subject: '사회', room: '1-2 교실', evalType: '없음' },
+        ],
+        '2-1': [
+          { subject: '영어', room: '2-1 교실', evalType: '없음' },
+          { subject: '연극', room: '연극연습실', evalType: '형성평가' },
+          { subject: '국어', room: '도서관', evalType: '없음' },
+          { subject: '수학', room: '2-1 교실', evalType: '총괄평가' },
+          { subject: '창진', room: '상상제작소', evalType: '없음' },
+          { subject: '역사 / 도덕', room: '2-1 교실', evalType: '없음' },
+        ],
+        '2-2': [
+          { subject: '과학', room: '과학실', evalType: '없음' },
+          { subject: '국어', room: '2-2 교실', evalType: '형성평가' },
+          { subject: '미술', room: '미술실', evalType: '총괄평가' },
+          { subject: '영어', room: '2-2 교실', evalType: '없음' },
+          { subject: '진로', room: '진로활동실', evalType: '없음' },
+          { subject: '체육', room: '운동장', evalType: '없음' },
+        ],
+        '3-1': [
+          { subject: '뮤지컬', room: '강당', evalType: '총괄평가' },
+          { subject: '수학', room: '3-1 교실', evalType: '없음' },
+          { subject: '악기', room: '피아노실', evalType: '형성평가' },
+          { subject: '사회', room: '3-1 교실', evalType: '없음' },
+          { subject: '국어', room: '3-1 교실', evalType: '없음' },
+          { subject: '창스', room: '운동장', evalType: '없음' },
+        ],
+        '3-2': [
+          { subject: '성악', room: '음악실', evalType: '형성평가' },
+          { subject: '역사 / 도덕', room: '3-2 교실', evalType: '없음' },
+          { subject: '수학', room: '3-2 교실', evalType: '총괄평가' },
+          { subject: '과학', room: '과학실', evalType: '없음' },
+          { subject: '영어', room: '3-2 교실', evalType: '없음' },
+          { subject: '진로', room: '#교외장소', evalType: '없음' },
+        ]
+      };
+
+      CLASSES.forEach(cls => {
+        state.classData[cls.id] = {
+          timetable: sampleSchedules[cls.id].map((item, idx) => ({
+            ...PERIOD_TIMES[idx],
+            ...item
+          })),
+          cleanZones: {
+            chalkboard: false,
+            row1: false,
+            row2: false,
+            row3: false,
+            lockers: false,
+            recycle: false
+          }
+        };
+      });
+    }
+
+    // =========================================================================
+    // 3. UI 초기화 및 화면 전환
+    // =========================================================================
+    function initUI() {
+      const classSelector = document.getElementById('classSelector');
+      classSelector.innerHTML = CLASSES.map(cls => `
+        <button onclick="selectClass('${cls.id}')" id="cls-btn-${cls.id}"
+          class="px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+            cls.id === state.selectedClassId
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-slate-300 hover:bg-slate-700'
+          }">
+          ${cls.id}
+        </button>
+      `).join('');
+
+      const simButtons = document.getElementById('simButtons');
+      simButtons.innerHTML = PERIOD_TIMES.map((p, idx) => `
+        <button onclick="setSimPeriod(${idx})" id="sim-btn-${idx}"
+          class="px-2.5 py-1 rounded text-xs font-bold transition ${
+            idx === state.simPeriodIndex
+              ? 'bg-emerald-500 text-slate-950'
+              : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+          }">
+          ${p.period}교시 (${p.start})
+        </button>
+      `).join('');
+
+      const teacherSelect = document.getElementById('teacherAccountSelect');
+      const homeroomGroup = TEACHER_ACCOUNTS.filter(t => t.role === 'homeroom')
+        .map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+      const subjectGroup = TEACHER_ACCOUNTS.filter(t => t.role === 'subject')
+        .map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+
+      teacherSelect.innerHTML = `
+        <optgroup label="🏫 학급 담임교사 (담당 반 전체 권한)">${homeroomGroup}</optgroup>
+        <optgroup label="📚 교과목 담당 교사 (본인 과목만 수정)">${subjectGroup}</optgroup>
+      `;
+      teacherSelect.value = state.selectedTeacherId;
+
+      renderAll();
+    }
+
+    function selectClass(classId) {
+      state.selectedClassId = classId;
+      CLASSES.forEach(cls => {
+        const btn = document.getElementById(`cls-btn-${cls.id}`);
+        if (cls.id === classId) {
+          btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold transition bg-indigo-600 text-white shadow';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold transition text-slate-300 hover:bg-slate-700';
+        }
+      });
+      renderAll();
+    }
+
+    function switchView(view) {
+      state.currentView = view;
+      const studentView = document.getElementById('studentView');
+      const teacherView = document.getElementById('teacherView');
+      const btnStudent = document.getElementById('btnStudentView');
+      const btnTeacher = document.getElementById('btnTeacherView');
+
+      if (view === 'student') {
+        studentView.classList.remove('hidden');
+        teacherView.classList.add('hidden');
+        btnStudent.className = 'px-4 py-1.5 rounded-lg text-sm font-bold transition bg-indigo-600 text-white shadow';
+        btnTeacher.className = 'px-4 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white';
+      } else {
+        studentView.classList.add('hidden');
+        teacherView.classList.remove('hidden');
+        btnTeacher.className = 'px-4 py-1.5 rounded-lg text-sm font-bold transition bg-indigo-600 text-white shadow';
+        btnStudent.className = 'px-4 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white';
+      }
+      renderAll();
+    }
+
+    function setSimPeriod(idx) {
+      state.simPeriodIndex = idx;
+      PERIOD_TIMES.forEach((_, i) => {
+        const btn = document.getElementById(`sim-btn-${i}`);
+        btn.className = i === idx
+          ? 'px-2.5 py-1 rounded text-xs font-bold transition bg-emerald-500 text-slate-950'
+          : 'px-2.5 py-1 rounded text-xs font-bold transition bg-slate-700 text-slate-300 hover:bg-slate-600';
+      });
+      renderAll();
+    }
+
+    function onTeacherChange() {
+      state.selectedTeacherId = document.getElementById('teacherAccountSelect').value;
+      renderAll();
+    }
+
+    // =========================================================================
+    // 4. 권한 체크 로직
+    // =========================================================================
+    function canEditRow(row) {
+      const teacher = TEACHER_ACCOUNTS.find(t => t.id === state.selectedTeacherId);
+      if (!teacher) return false;
+      if (teacher.role === 'homeroom') {
+        return teacher.classId === state.selectedClassId;
+      }
+      if (teacher.role === 'subject') {
+        return row.subject === teacher.subject;
+      }
+      return false;
+    }
+
+    function canChangeSubject() {
+      const teacher = TEACHER_ACCOUNTS.find(t => t.id === state.selectedTeacherId);
+      return teacher && teacher.role === 'homeroom' && teacher.classId === state.selectedClassId;
+    }
+
+    // =========================================================================
+    // 5. 전체 화면 렌더링
+    // =========================================================================
+    function renderAll() {
+      const clsObj = CLASSES.find(c => c.id === state.selectedClassId);
+      const data = state.classData[state.selectedClassId];
+      const currentPeriod = data.timetable[state.simPeriodIndex];
+      const nextPeriod = data.timetable[state.simPeriodIndex + 1] || null;
+
+      document.getElementById('clockDisplay').textContent =
+        `${clsObj.name} · 현재 ${currentPeriod.period}교시 진행 중 (${currentPeriod.start})`;
+
+      document.getElementById('currentPeriodBadge').textContent = `현재 ${currentPeriod.period}교시`;
+      document.getElementById('currentTimeRange').textContent = `${currentPeriod.start} ~ ${currentPeriod.end}`;
+      document.getElementById('currentSubject').textContent = currentPeriod.subject;
+      document.getElementById('currentLocationText').innerHTML =
+        `📍 장소: <span class="text-slate-900 font-extrabold">${currentPeriod.room}</span>`;
+
+      const curEvalBadge = document.getElementById('currentEvalBadge');
+      if (currentPeriod.evalType !== '없음') {
+        curEvalBadge.classList.remove('hidden');
+        curEvalBadge.textContent = currentPeriod.evalType;
+        curEvalBadge.className = currentPeriod.evalType === '총괄평가'
+          ? 'px-2.5 py-1 rounded-lg text-xs font-extrabold bg-rose-100 text-rose-700 border border-rose-200'
+          : 'px-2.5 py-1 rounded-lg text-xs font-extrabold bg-amber-100 text-amber-800 border border-amber-200';
+      } else {
+        curEvalBadge.classList.add('hidden');
+      }
+
+      const remainingMins = [32, 24, 18, 40, 15, 10][state.simPeriodIndex];
+      document.getElementById('remainingTimeText').textContent = `${remainingMins}분 남음`;
+
+      const nextMoveCard = document.getElementById('nextMoveCard');
+      const moveAlertTag = document.getElementById('moveAlertTag');
+      const nextEvalBadge = document.getElementById('nextEvalBadge');
+
+      if (nextPeriod) {
+        const isMoveClass = nextPeriod.room !== clsObj.homeRoom;
+        document.getElementById('nextPeriodLabel').textContent = `다음 ${nextPeriod.period}교시 안내`;
+        document.getElementById('nextSubject').textContent = nextPeriod.subject;
+        document.getElementById('nextLocation').textContent = nextPeriod.room;
+        document.getElementById('nextTimeRange').textContent = `${nextPeriod.start} ~ ${nextPeriod.end}`;
+
+        if (isMoveClass) {
+          nextMoveCard.className = 'lg:col-span-7 rounded-2xl p-6 shadow-md border-2 transition-all flex flex-col justify-between bg-gradient-to-br from-indigo-900 via-slate-900 to-orange-950 text-white border-orange-500';
+          moveAlertTag.classList.remove('hidden');
+          document.getElementById('nextPrepHint').textContent =
+            `⚠️ 기본 교실(${clsObj.homeRoom})이 아닌 '${nextPeriod.room}'(으)로 이동합니다!`;
+        } else {
+          nextMoveCard.className = 'lg:col-span-7 rounded-2xl p-6 shadow-sm border-2 transition-all flex flex-col justify-between bg-slate-900 text-white border-slate-800';
+          moveAlertTag.classList.add('hidden');
+          document.getElementById('nextPrepHint').textContent =
+            `우리 반 교실(${clsObj.homeRoom})에서 수업이 이어집니다.`;
+        }
+
+        if (nextPeriod.evalType !== '없음') {
+          nextEvalBadge.classList.remove('hidden');
+          nextEvalBadge.textContent = nextPeriod.evalType;
+          nextEvalBadge.className = nextPeriod.evalType === '총괄평가'
+            ? 'px-2.5 py-0.5 rounded text-xs font-extrabold bg-rose-500 text-white'
+            : 'px-2.5 py-0.5 rounded text-xs font-extrabold bg-amber-400 text-slate-950';
+        } else {
+          nextEvalBadge.classList.add('hidden');
+        }
+      } else {
+        document.getElementById('nextPeriodLabel').textContent = '일과 종료 안내';
+        document.getElementById('nextSubject').textContent = '종례 및 청소';
+        document.getElementById('nextLocation').textContent = clsObj.homeRoom;
+        document.getElementById('nextTimeRange').textContent = '15:10 ~';
+        document.getElementById('nextPrepHint').textContent = '오늘의 모든 정규 수업이 끝났습니다. 청소 구역을 확인하세요!';
+        moveAlertTag.classList.add('hidden');
+        nextEvalBadge.classList.add('hidden');
+      }
+
+      document.getElementById('studentClassTitle').textContent = clsObj.name;
+      const studentTbody = document.getElementById('studentTimetableBody');
+      studentTbody.innerHTML = data.timetable.map((row, idx) => {
+        const isCurrent = idx === state.simPeriodIndex;
+        const isMove = row.room !== clsObj.homeRoom;
+        let evalHtml = `<span class="text-slate-300 text-xs">-</span>`;
+        if (row.evalType === '형성평가') {
+          evalHtml = `<span class="px-2 py-0.5 rounded-md text-xs font-extrabold bg-amber-100 text-amber-800">형성평가</span>`;
+        } else if (row.evalType === '총괄평가') {
+          evalHtml = `<span class="px-2 py-0.5 rounded-md text-xs font-extrabold bg-rose-100 text-rose-700">총괄평가</span>`;
+        }
+
+        return `
+          <tr class="${isCurrent ? 'bg-indigo-50/90 font-bold' : 'hover:bg-slate-50'}">
+            <td class="py-3.5 px-4">
+              <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-extrabold ${
+                isCurrent ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
+              }">${row.period}</span>
+            </td>
+            <td class="py-3.5 px-4 font-mono text-xs text-slate-500">${row.start}</td>
+            <td class="py-3.5 px-4 text-slate-900 font-bold">${row.subject}</td>
+            <td class="py-3.5 px-4">
+              <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${
+                isMove ? 'bg-orange-100 text-orange-800 border border-orange-200' : 'text-slate-600'
+              }">
+                ${isMove ? '📍 ' : ''}${row.room}
+              </span>
+            </td>
+            <td class="py-3.5 px-4">${evalHtml}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const zones = data.cleanZones;
+      const zoneKeys = Object.keys(zones);
+      let completedCount = 0;
+
+      zoneKeys.forEach(key => {
+        const rect = document.getElementById(`zone-${key}`);
+        if (zones[key]) {
+          completedCount++;
+          rect.setAttribute('fill', '#86efac');
+          rect.setAttribute('stroke', '#16a34a');
+        } else {
+          rect.setAttribute('fill', '#e2e8f0');
+          rect.setAttribute('stroke', '#64748b');
+        }
+      });
+
+      const pct = Math.round((completedCount / zoneKeys.length) * 100);
+      document.getElementById('cleanProgressText').textContent = `${pct}% 완료`;
+      document.getElementById('cleanProgressBar').style.width = `${pct}%`;
+
+      renderTeacherSection(clsObj, data);
+      renderSensorAndEnergy(clsObj, currentPeriod);
+    }
+
+    function renderTeacherSection(clsObj, data) {
+      document.getElementById('teacherClassTitle').textContent = clsObj.name;
+      const teacher = TEACHER_ACCOUNTS.find(t => t.id === state.selectedTeacherId);
+      const permBox = document.getElementById('permissionInfoBox');
+      const homeroomControls = document.getElementById('homeroomControls');
+
+      if (teacher.role === 'homeroom') {
+        if (teacher.classId === state.selectedClassId) {
+          permBox.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200';
+          permBox.textContent = `✅ ${clsObj.name} 담임교사 권한: 모든 교시 과목·장소·평가 및 청소 도안 제어 가능`;
+          homeroomControls.classList.remove('hidden');
+        } else {
+          permBox.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200';
+          permBox.textContent = `👀 타 학급 열람 모드: 본인 담임 반(${teacher.classId})을 선택하면 전체 수정이 열립니다.`;
+          homeroomControls.classList.add('hidden');
+        }
+      } else {
+        permBox.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200';
+        permBox.textContent = `📚 교과 교사 권한 (${teacher.subject}): '${teacher.subject}' 수업이 배정된 교시의 장소·평가만 수정 가능`;
+        homeroomControls.classList.add('hidden');
+      }
+
+      const allowSubjectEdit = canChangeSubject();
+      const teacherTbody = document.getElementById('teacherTimetableBody');
+
+      teacherTbody.innerHTML = data.timetable.map((row, idx) => {
+        const editable = canEditRow(row);
+
+        const subjectOptions = SUBJECTS.map(s =>
+          `<option value="${s}" ${s === row.subject ? 'selected' : ''}>${s}</option>`
+        ).join('');
+
+        const roomOptions = ROOMS.map(r =>
+          `<option value="${r}" ${r === row.room ? 'selected' : ''}>${r}</option>`
+        ).join('');
+
+        const evalOptions = ['없음', '형성평가', '총괄평가'].map(ev =>
+          `<option value="${ev}" ${ev === row.evalType ? 'selected' : ''}>${ev}</option>`
+        ).join('');
+
+        return `
+          <tr class="${editable ? 'bg-white' : 'bg-slate-50/80 opacity-75'}">
+            <td class="py-3 px-4 font-extrabold text-slate-800">${row.period}교시</td>
+            <td class="py-3 px-4 font-mono text-xs text-slate-500">${row.start} ~ ${row.end}</td>
+            <td class="py-3 px-4">
+              <select onchange="updateSchedule(${idx}, 'subject', this.value)"
+                ${allowSubjectEdit ? '' : 'disabled'}
+                class="rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                  allowSubjectEdit
+                    ? 'border-slate-300 bg-white text-slate-900'
+                    : 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                }">
+                ${subjectOptions}
+              </select>
+            </td>
+            <td class="py-3 px-4">
+              <select onchange="updateSchedule(${idx}, 'room', this.value)"
+                ${editable ? '' : 'disabled'}
+                class="rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                  editable
+                    ? 'border-indigo-300 bg-indigo-50/40 text-slate-900'
+                    : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                }">
+                ${roomOptions}
+              </select>
+            </td>
+            <td class="py-3 px-4">
+              <select onchange="updateSchedule(${idx}, 'evalType', this.value)"
+                ${editable ? '' : 'disabled'}
+                class="rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                  editable
+                    ? 'border-indigo-300 bg-indigo-50/40 text-slate-900'
+                    : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                }">
+                ${evalOptions}
+              </select>
+            </td>
+            <td class="py-3 px-4">
+              ${
+                editable
+                  ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">🔓 수정 가능</span>`
+                  : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-200 text-slate-600">🔒 권한 없음</span>`
+              }
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderSensorAndEnergy(clsObj, currentPeriod) {
+      const sensorBadge = document.getElementById('sensorBadge');
+      const simSensorLabel = document.getElementById('simSensorLabel');
+      const lightStatusText = document.getElementById('lightStatusText');
+      const simLightLabel = document.getElementById('simLightLabel');
+      const hvacStatusText = document.getElementById('hvacStatusText');
+      const simHvacLabel = document.getElementById('simHvacLabel');
+
+      if (state.sensorPresent) {
+        sensorBadge.className = 'px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-700';
+        sensorBadge.textContent = '재실 감지됨';
+        simSensorLabel.className = 'text-sm font-extrabold text-emerald-700 mt-0.5';
+        simSensorLabel.textContent = '재실 (학생 있음)';
+      } else {
+        sensorBadge.className = 'px-2.5 py-1 rounded-full text-xs font-extrabold bg-rose-100 text-rose-700';
+        sensorBadge.textContent = '공실 (0명)';
+        simSensorLabel.className = 'text-sm font-extrabold text-rose-600 mt-0.5';
+        simSensorLabel.textContent = '공실 (인원 없음)';
+      }
+
+      lightStatusText.textContent = state.lightOn ? '켜짐 (ON)' : '꺼짐 (OFF)';
+      lightStatusText.className = state.lightOn ? 'font-extrabold text-amber-600' : 'font-extrabold text-slate-400';
+      simLightLabel.textContent = state.lightOn ? '켜짐 (ON)' : '꺼짐 (OFF)';
+      simLightLabel.className = state.lightOn ? 'text-sm font-extrabold text-amber-600 mt-0.5' : 'text-sm font-extrabold text-slate-500 mt-0.5';
+
+      hvacStatusText.textContent = state.hvacOn ? '가동 중 (ON)' : '정지 (OFF)';
+      hvacStatusText.className = state.hvacOn ? 'font-extrabold text-sky-600' : 'font-extrabold text-slate-400';
+      simHvacLabel.textContent = state.hvacOn ? '가동 중 (ON)' : '정지 (OFF)';
+      simHvacLabel.className = state.hvacOn ? 'text-sm font-extrabold text-sky-600 mt-0.5' : 'text-sm font-extrabold text-slate-500 mt-0.5';
+
+      const isMoveClassNow = currentPeriod.room !== clsObj.homeRoom;
+      const energyWaste = isMoveClassNow && !state.sensorPresent && (state.lightOn || state.hvacOn);
+      const alertBanner = document.getElementById('energyAlertBanner');
+
+      if (energyWaste) {
+        alertBanner.classList.remove('hidden');
+        document.getElementById('energyAlertDesc').textContent =
+          `현재 ${currentPeriod.period}교시(${currentPeriod.subject} · ${currentPeriod.room} 이동 수업) 중이며 LD2410 센서에 인원이 감지되지 않습니다.`;
+      } else {
+        alertBanner.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 6. 사용자 인터랙션 핸들러
+    // =========================================================================
+    function updateSchedule(periodIdx, field, value) {
+      const row = state.classData[state.selectedClassId].timetable[periodIdx];
+      if (!canEditRow(row) && field !== 'subject') return;
+      if (field === 'subject' && !canChangeSubject()) return;
+
+      row[field] = value;
+      renderAll();
+    }
+
+    function toggleCleanZone(zoneKey) {
+      const zones = state.classData[state.selectedClassId].cleanZones;
+      zones[zoneKey] = !zones[zoneKey];
+      renderAll();
+    }
+
+    function resetCleanZones() {
+      const zones = state.classData[state.selectedClassId].cleanZones;
+      Object.keys(zones).forEach(k => zones[k] = false);
+      renderAll();
+    }
+
+    function toggleSensorPresence() {
+      state.sensorPresent = !state.sensorPresent;
+      renderAll();
+    }
+
+    function toggleDevice(device) {
+      if (device === 'light') state.lightOn = !state.lightOn;
+      if (device === 'hvac') state.hvacOn = !state.hvacOn;
+      renderAll();
+    }
+
+    function executePowerSave() {
+      state.lightOn = false;
+      state.hvacOn = false;
+      renderAll();
+    }
+
+    initClassData();
+    initUI();
+  </script>
+</body>
+</html>
